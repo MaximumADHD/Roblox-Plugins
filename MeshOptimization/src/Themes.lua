@@ -16,8 +16,8 @@ Themes = {
     Input = {
         BackgroundColor3 = Enum.StudioStyleGuideColor.InputFieldBackground,
         BorderColor3 = Enum.StudioStyleGuideColor.InputFieldBorder,
-        PlaceholderColor3 = Enum.StudioStyleGuideColor.MainText,
-        TextColor3 = Enum.StudioStyleGuideColor.LinkText,
+        PlaceholderColor3 = Enum.StudioStyleGuideColor.DimmedText,
+        TextColor3 = Enum.StudioStyleGuideColor.MainText,
     },
 
     Window = {

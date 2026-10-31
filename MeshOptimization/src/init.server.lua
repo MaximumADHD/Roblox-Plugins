@@ -1,5 +1,5 @@
 ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
--- @ MaximumADHD, 2016-2023
+-- @ MaximumADHD, 2016-2026
 --   Mesh Optimization Tools
 ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- Setup
@@ -7,20 +7,16 @@
 --!strict
 
 local ChangeHistoryService = game:GetService("ChangeHistoryService")
-local ContentProvider = game:GetService("ContentProvider")
 local Selection = game:GetService("Selection")
 local CoreGui = game:GetService("CoreGui")
-local AssetService = game:GetService("AssetService")
 
 local Studio = settings().Studio
 local PhysicsSettings = settings().Physics
 local RenderingSettings = settings().Rendering
 
 local PLUGIN_PATCH_TITLE = "Mesh Patcher"
-local PLUGIN_PATCH_SUMMARY =
-	"Allows you to apply certain properties of each MeshPart in the Workspace with a select MeshId."
+local PLUGIN_PATCH_SUMMARY = "Allows you to apply certain properties of each MeshPart in the Workspace with a select MeshId."
 local PLUGIN_PATCH_ICON = "rbxassetid://6284437024"
-
 local PLUGIN_TOOLBAR = "Mesh Optimization Tools"
 
 if plugin.Name:find(".rbxm") then
@@ -49,22 +45,11 @@ end
 local function updateGeometry(init: boolean?)
 	decompOn = PhysicsSettings.ShowDecompositionGeometry
 	decompButton:SetActive(decompOn)
-
-	if not init then
-		for _, desc in pairs(workspace:GetDescendants()) do
-			if desc:IsA("TriangleMeshPart") then
-				local t = desc.LocalTransparencyModifier
-				desc.LocalTransparencyModifier = t + 0.01
-				desc.LocalTransparencyModifier = t
-			end
-		end
-	end
 end
 
 updateGeometry(true)
 updateSignal:Connect(updateGeometry)
 decompButton.Click:Connect(onDecompClick)
-
 
 ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- Mesh LOD Previewer
@@ -95,9 +80,8 @@ local LODButton = toolbar:CreateButton(
 )
 
 local function updateLODIcon()
-	local CurrentValue = RenderingSettings.MeshPartDetailLevel.Value
-
-	LODButton.Icon = Icons[CurrentValue] or Icons[1]
+	local currValue = RenderingSettings.MeshPartDetailLevel.Value
+	LODButton.Icon = Icons[currValue] or Icons[0]
 
 	LODButton.Enabled = false
 	LODButton:SetActive(false)
@@ -105,16 +89,14 @@ local function updateLODIcon()
 end
 
 local function onLODClick()
-	local CurrentValue = RenderingSettings.MeshPartDetailLevel.Value
+	local currValue = RenderingSettings.MeshPartDetailLevel.Value
+	local nextValue = currValue + 1
 
-	local NextValue = CurrentValue + 1
-
-	if NextValue > #Levels then
-		NextValue = 0
+	if nextValue > #Levels then
+		nextValue = 0
 	end
 
-	RenderingSettings.MeshPartDetailLevel = Levels[NextValue]
-
+	RenderingSettings.MeshPartDetailLevel = Levels[nextValue]
 	updateLODIcon()
 end
 
@@ -131,15 +113,15 @@ local boxButton = toolbar:CreateButton(
 	"rbxassetid://5523395476"
 )
 
-local boxBin
+local boxBin: Folder?
 local boxOn = false
 
 local boxes = {}
 local boxThread
 
 -- Capture regardless of CanQuery
-local overlap = OverlapParams.new();
-(overlap :: any).BruteForceAllSlow = true
+local overlap = OverlapParams.new()
+overlap.BruteForceAllSlow = true
 
 local function createBox(part: BasePart)
 	if boxes[part] then
@@ -147,12 +129,14 @@ local function createBox(part: BasePart)
 	end
 
 	local sizeListener = part:GetPropertyChangedSignal("Size")
-	boxBin = boxBin or CoreGui:FindFirstChild("CollisionProxies")
+	boxBin = boxBin or CoreGui:QueryDescendants("Folder #CollisionProxies")[1]
 
-	if not boxBin then
-		boxBin = Instance.new("Folder")
-		boxBin.Name = "CollisionProxies"
-		boxBin.Parent = CoreGui
+	if boxBin == nil then
+		local new = Instance.new("Folder")
+		new.Name = "CollisionProxies"
+		new.Parent = CoreGui
+		
+		boxBin = new
 	end
 
 	local box = Instance.new("BoxHandleAdornment")
@@ -162,7 +146,7 @@ local function createBox(part: BasePart)
 	box.Adornee = part
 	box.Parent = boxBin
 
-	local signal = sizeListener:Connect(function()
+	local signal = sizeListener:Connect(function ()
 		box.Size = part.Size
 	end)
 
@@ -201,7 +185,7 @@ local function updateBoxes()
 		if part:IsA("TriangleMeshPart") then
 			local collision = part.CollisionFidelity.Name
 
-			if collision == "Box" then
+			if collision == "Box" or (part.Anchored and not part.CanCollide and not part.CanQuery) then
 				local box = createBox(part)
 				box.LastUpdate = now
 			end
@@ -263,9 +247,17 @@ local patch = ui.Patch
 
 local meshId = ui.MeshId
 local otherTypes = ui.Other
+local fluidTypes = ui.FluidFidelity
+local collisionTypes = ui.CollisionFidelity
+local renderingTypes = ui.RenderFidelity
 
-local collisionTypes = ui.Collision
-local renderingTypes = ui.Rendering
+local precisionFrame = ui.CollisionPrecision
+local precisionEditor = precisionFrame.Editor
+local precisionInput = precisionEditor.Input
+local precisionBar = precisionEditor.Bar
+local precisionSlider = precisionBar.Slider
+local precisionDragger = precisionSlider.Dragger
+local precisionFill = precisionBar.Fill
 
 local input = meshId.Input
 local autoCheck = meshId.AutoSet
@@ -274,7 +266,7 @@ local preserveOptionsCheck = meshId.PreserveOtherOptions
 local widgetInfo = DockWidgetPluginGuiInfo.new(
 	Enum.InitialDockState.Left,
 	false, -- Widget will be initially disabled
-	true, -- Override the previous enabled state
+	false, -- Override the previous enabled state
 	250, -- Default width of the floating window
 	500 -- Default height of the floating window
 )
@@ -286,18 +278,30 @@ if plugin.Name:find(".rbxm") then
 	guiGuid ..= " (LOCAL)"
 end
 
-local pluginGui = plugin:CreateDockWidgetPluginGui(guiGuid, widgetInfo)
+local pluginGui = plugin:CreateDockWidgetPluginGuiAsync(guiGuid, widgetInfo)
 pluginGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 pluginGui.Title = "Mesh Patcher"
 pluginGui.Name = guiGuid
 
 local patcherButton = toolbar:CreateButton(PLUGIN_PATCH_TITLE, PLUGIN_PATCH_SUMMARY, PLUGIN_PATCH_ICON)
 local enabledChanged = pluginGui:GetPropertyChangedSignal("Enabled")
+
 local autoSet = true
 local preserveOriginalOptions = false
 
-local props = {}
-local setters = {}
+local props = {} :: {
+	[string]: any
+}
+
+local setters = {} :: {
+	[string]: (boolean) -> ()
+}
+
+local groupSetters = {} :: {
+	[string]: {
+		[string]: (boolean) -> ()
+	}
+}
 
 local function onPatcherButtonClick()
 	pluginGui.Enabled = not pluginGui.Enabled
@@ -307,25 +311,11 @@ local function onEnabledChanged()
 	patcherButton:SetActive(pluginGui.Enabled)
 end
 
-local function applyList(element: GuiObject)
-	local list = element:FindFirstChildWhichIsA("UIListLayout")
-
-	if list then
-		local size = list.AbsoluteContentSize
-
-		if element:IsA("ScrollingFrame") then
-			element.CanvasSize = UDim2.new(0, 0, 0, size.Y + 50)
-		else
-			element.Size = UDim2.new(1, 0, 0, size.Y)
-		end
-	end
-end
-
 local function applyTheme()
 	local theme = Studio.Theme
 
 	for _, element in pairs(pluginGui:GetDescendants()) do
-		local themeType = element:GetAttribute("Theme")
+		local themeType = element:GetAttribute("Theme") :: string
 		local config = themes[themeType]
 
 		if not config then
@@ -339,16 +329,81 @@ local function applyTheme()
 	end
 end
 
+local precision = tonumber(precisionInput.Text) or 0.5
+
+local function updateTunable()
+	local tunable = (props.CollisionFidelity == "Tunable")
+	precisionFrame.Visible = tunable
+
+	if tunable then
+		props.CollisionPrecision = precision
+	else
+		props.CollisionPrecision = nil
+	end
+end
+
+local function setPrecision(value: number)
+	precision = math.clamp(value, 0, 1)
+	precisionInput.Text = string.format("%.3f", precision)
+	precisionFill.Size = UDim2.fromScale(precision, 1)
+	precisionSlider.Position = UDim2.new(precision, -2, 0.5, 0)
+
+	if props.CollisionFidelity == "Tunable" then
+		props.CollisionPrecision = precision
+	end
+end
+
+local function onDrag(inputPosition: Vector2)
+	local barPos = precisionBar.AbsolutePosition.X
+	local barSize = precisionBar.AbsoluteSize.X
+
+	if barSize > 0 then
+		setPrecision((inputPosition.X - barPos) / barSize)
+	end
+end
+
+local function onPrecisionFocusLost()
+	local value = tonumber(precisionInput.Text)
+
+	if value then
+		setPrecision(value)
+	else
+		precisionInput.Text = string.format("%.3f", precision)
+	end
+end
+
+local CHECKED = "☑"
+local UNCHECKED = "☐"
+
+local function getLabel(button: TextButton): (string, boolean)
+	local title = button.Text
+	local display = button:GetAttribute("DisplayName")
+
+	local glyph = title:sub(1, #CHECKED)
+	local isValid = glyph == CHECKED or glyph == UNCHECKED
+	local isChecked = isValid and glyph == CHECKED
+
+	if isValid then
+		title = title:sub(#glyph + 1):gsub("^%s+", "")
+	end
+
+	if typeof(display) == "string" then
+		title = display
+	end
+
+	return title, isChecked
+end
+
 local function registerCheckBox(
 	button: TextButton,
 	title: string,
-	init: boolean,
 	callback: (boolean, string, string?) -> (),
 	group: string?
 )
-	local checked
+	local label, init = getLabel(button)
+	local checked: boolean?
 
-	local function setChecked(value)
+	local function setChecked(value: boolean)
 		if typeof(value) ~= "boolean" then
 			value = not not value
 		end
@@ -358,7 +413,7 @@ local function registerCheckBox(
 		end
 
 		checked = value
-		button.Text = `{checked and "☑" or "☐"} {title}`
+		button.Text = `{checked and CHECKED or UNCHECKED} {label}`
 
 		if callback then
 			callback(value, title, group)
@@ -369,15 +424,22 @@ local function registerCheckBox(
 		setChecked(not checked)
 	end
 
+	if group then
+		local groupSet = groupSetters[group] or {}
+		groupSet[title] = setChecked
+		groupSetters[group] = groupSet
+	else
+		setters[title] = setChecked
+	end
+
 	setChecked(init)
-	setters[title] = setChecked
 	button.Activated:Connect(onActivated)
 end
 
-local function registerCheckBoxes(bin, ...)
+local function registerCheckBoxes(bin: GuiObject, callback: (boolean, string, string?) -> (), group: string?)
 	for _, check in pairs(bin:GetChildren()) do
 		if check:IsA("TextButton") then
-			registerCheckBox(check, check.Name, ...)
+			registerCheckBox(check, check.Name, callback, group)
 		end
 	end
 end
@@ -386,18 +448,39 @@ local function onMultiToggle(checked, propName)
 	props[propName] = checked
 end
 
-local function onSingleToggle(checked, newValue, prop)
-	if checked then
-		local oldValue = props[prop]
-		local setOld = setters[oldValue]
+local function onSingleToggle(checked: boolean, option: string, group: string?)
+	if not group then
+		return
+	end
 
-		if setOld then
-			setOld(false)
+	if checked then
+		local oldValue = props[group]
+		local groupSet = groupSetters[group]
+
+		if groupSet and oldValue and oldValue ~= option then
+			local setOld = groupSet[oldValue]
+
+			if setOld then
+				setOld(false)
+			end
 		end
 
-		props[prop] = newValue
-	else
-		props[prop] = nil
+		props[group] = option
+	elseif props[group] == option then
+		props[group] = nil
+	end
+
+	if group == "CollisionFidelity" then
+		updateTunable()
+	end
+end
+
+local function setGroupOption(group: string, option: string)
+	local groupSet = groupSetters[group]
+	local setOption = groupSet and groupSet[option]
+
+	if setOption then
+		setOption(true)
 	end
 end
 
@@ -429,11 +512,10 @@ local function onSelectionChanged()
 	local meshId = target.MeshId
 	input.Text = meshId
 
-	local rendering = target.RenderFidelity.Name
-	setters[rendering](true)
-
-	local collision = target.CollisionFidelity.Name
-	setters[collision](true)
+	setPrecision(target.CollisionPrecision)
+	setGroupOption("FluidFidelity", target.FluidFidelity.Name)
+	setGroupOption("RenderFidelity", target.RenderFidelity.Name)
+	setGroupOption("CollisionFidelity", target.CollisionFidelity.Name)
 
 	for prop, set in pairs(props) do
 		local value = target[prop]
@@ -466,28 +548,27 @@ local function onPatch()
 		return
 	end
 
-	ChangeHistoryService:SetWaypoint("Before Mesh Patch")
-
 	
-	local TypesToSkip = {}
+	local typesToSkip = {}
+	ChangeHistoryService:SetWaypoint("Before Mesh Patch")
 
 	if preserveOriginalOptions then
 		for _, type in otherTypes:GetChildren() do
 			if type:IsA("GuiButton") then
-				table.insert(TypesToSkip, type.Name)
+				table.insert(typesToSkip, type.Name)
 			end
 		end
 
-		warn(`The following properties will be preserved: {table.concat(TypesToSkip, ", ")}`)
+		warn(`The following properties will be preserved: {table.concat(typesToSkip, ", ")}`)
 	end
 
 	for meshPart in pairs(targets) do
 		for prop, value in pairs(props) do
-			if table.find(TypesToSkip, prop) then
+			if table.find(typesToSkip, prop) then
 				continue
 			end
 
-			meshPart[prop] = value
+			(meshPart :: any)[prop] = value
 		end
 	end
 
@@ -495,17 +576,14 @@ local function onPatch()
 end
 
 ui.Parent = pluginGui
-
--- for _,frame in pairs(ui:GetChildren()) do
--- 	if frame:IsA("Frame") then
--- 		applyList(frame)
--- 	end
--- end
-
 applyTheme()
--- applyList(ui)
 
-registerCheckBox(autoCheck, "Auto-set from selected MeshPart?", true, function(checked)
+registerCheckBoxes(collisionTypes, onSingleToggle, "CollisionFidelity")
+registerCheckBoxes(renderingTypes, onSingleToggle, "RenderFidelity")
+registerCheckBoxes(fluidTypes, onSingleToggle, "FluidFidelity")
+registerCheckBoxes(otherTypes, onMultiToggle)
+
+registerCheckBox(autoCheck, "Auto-set options from selected MeshPart", function (checked)
 	autoSet = checked
 
 	if autoSet then
@@ -513,17 +591,24 @@ registerCheckBox(autoCheck, "Auto-set from selected MeshPart?", true, function(c
 	end
 end)
 
-registerCheckBox(preserveOptionsCheck, `Preserve original "other options"`, false, function(checked)
-	preserveOriginalOptions = checked
-
-	otherTypes.Visible = not checked
+registerCheckBox(preserveOptionsCheck, "Enable 'Other Flags'", function (checked)
+	preserveOriginalOptions = not checked
+	otherTypes.Visible = checked
 end)
 
-registerCheckBoxes(collisionTypes, false, onSingleToggle, "CollisionFidelity")
-registerCheckBoxes(renderingTypes, false, onSingleToggle, "RenderFidelity")
-registerCheckBoxes(otherTypes, true, onMultiToggle, "Other")
+updateTunable()
+setPrecision(precision)
+
+-- The knob is positioned by setPrecision; CustomScale keeps the
+-- drag detector from also moving it on its own.
+precisionDragger.ResponseStyle = Enum.UIDragDetectorResponseStyle.CustomScale
+patcherButton:SetActive(pluginGui.Enabled)
 
 patch.Activated:Connect(onPatch)
+precisionDragger.DragStart:Connect(onDrag)
+precisionDragger.DragContinue:Connect(onDrag)
+precisionDragger.DragEnd:Connect(onDrag)
+precisionInput.FocusLost:Connect(onPrecisionFocusLost)
 Studio.ThemeChanged:Connect(applyTheme)
 enabledChanged:Connect(onEnabledChanged)
 patcherButton.Click:Connect(onPatcherButtonClick)

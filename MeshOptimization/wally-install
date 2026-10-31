@@ -1,0 +1,9 @@
+#!/bin/sh
+taskkill //f //im rojo.exe
+cd src
+
+wally install
+cd ..
+
+rojo sourcemap default.project.json --output sourcemap.json
+wally-package-types --sourcemap sourcemap.json src/Packages/
